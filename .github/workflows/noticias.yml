@@ -1,0 +1,55 @@
+name: Noticias
+on:
+  schedule:
+    # Hora UTC. Solo sigue la que cae a las 6:50 de Madrid, para estar lista a las 7:00
+    - cron: "50 5 * * *"   # invierno
+    - cron: "50 4 * * *"   # verano
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: noticias
+jobs:
+  hora:
+    runs-on: ubuntu-latest
+    outputs:
+      seguir: ${{ steps.h.outputs.seguir }}
+    steps:
+      - id: h
+        env:
+          CRON: ${{ github.event.schedule }}
+        run: |
+          case "$CRON$(TZ=Europe/Madrid date +%z)" in
+            "50 5 * * *+0200"|"50 4 * * *+0100") echo "seguir=no" ;;
+            *) echo "seguir=si" ;;
+          esac >> "$GITHUB_OUTPUT"
+  edicion:
+    needs: hora
+    if: needs.hora.outputs.seguir == 'si'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install --break-system-packages cryptography
+      - run: python3 build.py
+        env:
+          NEWS_PASSWORD: ${{ secrets.NEWS_PASSWORD }}
+      # El commit diario evita que GitHub pause la tarea tras 60 días sin actividad
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site
+          git commit -m "Edición $(date +%F)" || exit 0
+          git push
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
